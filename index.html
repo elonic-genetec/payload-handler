@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JSON Payload Parser</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: #1e1e2e; color: #cdd6f4; height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 12px 20px; background: #181825; border-bottom: 1px solid #313244; display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
+  header h1 { font-size: 16px; font-weight: 600; color: #89b4fa; white-space: nowrap; }
+  .search-box { display: flex; align-items: center; gap: 8px; flex: 1; max-width: 500px; }
+  .search-box input { flex: 1; background: #313244; border: 1px solid #45475a; border-radius: 6px; padding: 6px 12px; color: #cdd6f4; font-size: 13px; outline: none; }
+  .search-box input:focus { border-color: #89b4fa; }
+  .search-box button { background: #89b4fa; color: #1e1e2e; border: none; border-radius: 6px; padding: 6px 14px; font-size: 13px; cursor: pointer; font-weight: 600; }
+  .search-box button:hover { background: #74c7ec; }
+  .btn-clear { background: #f38ba8 !important; }
+  .btn-clear:hover { background: #eba0ac !important; }
+  .main { display: flex; flex: 1; overflow: hidden; }
+  .panel { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .panel-header { padding: 8px 16px; background: #181825; font-size: 12px; font-weight: 600; color: #a6adc8; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #313244; flex-shrink: 0; display: flex; justify-content: space-between; align-items: center; }
+  .panel-header span.hint { font-size: 11px; color: #585b70; text-transform: none; letter-spacing: 0; }
+  textarea { flex: 1; background: #1e1e2e; color: #cdd6f4; border: none; padding: 16px; font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace; font-size: 13px; resize: none; outline: none; line-height: 1.5; }
+  .divider { width: 3px; background: #313244; cursor: col-resize; flex-shrink: 0; }
+  .divider:hover { background: #89b4fa; }
+  pre { flex: 1; overflow: auto; padding: 16px; font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace; font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-wrap: break-word; }
+  .json-key { color: #89b4fa; }
+  .json-string { color: #a6e3a1; }
+  .json-number { color: #fab387; }
+  .json-bool { color: #cba6f7; }
+  .json-null { color: #f38ba8; }
+  .json-bracket { color: #a6adc8; }
+  .json-highlight { background: #f9e2af33; outline: 2px solid #f9e2af; border-radius: 2px; }
+  .path-bar { padding: 6px 16px; background: #11111b; border-top: 1px solid #313244; font-size: 12px; color: #585b70; flex-shrink: 0; min-height: 28px; }
+  .path-bar .path { color: #f9e2af; }
+  .status { font-size: 11px; color: #585b70; padding: 0 16px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚙ JSON Parser</h1>
+  <div class="search-box">
+    <input type="text" id="searchInput" placeholder="Search attribute (e.g. workItemTemplate, title, customFieldValues)..." />
+    <button onclick="searchAttr()">Search</button>
+    <button class="btn-clear" onclick="clearAll()">Clear</button>
+  </div>
+  <span class="status" id="status"></span>
+</header>
+<div class="main">
+  <div class="panel">
+    <div class="panel-header">Input <span class="hint">Paste raw payload, then click output or press Ctrl+Enter</span></div>
+    <textarea id="input" spellcheck="false" placeholder="Paste your JSON payload here..."></textarea>
+  </div>
+  <div class="divider" id="divider"></div>
+  <div class="panel" id="outputPanel">
+    <div class="panel-header">Output <span class="hint" id="outputHint">Fully parsed & formatted</span></div>
+    <pre id="output"></pre>
+    <div class="path-bar" id="pathBar"></div>
+  </div>
+</div>
+
+<script>
+// Deep-parse: recursively unstringify any JSON strings inside the object
+function deepParse(value) {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+        (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        return deepParse(JSON.parse(trimmed));
+      } catch { return value; }
+    }
+    return value;
+  }
+  if (Array.isArray(value)) return value.map(deepParse);
+  if (value !== null && typeof value === 'object') {
+    const result = {};
+    for (const [k, v] of Object.entries(value)) result[k] = deepParse(v);
+    return result;
+  }
+  return value;
+}
+
+// Syntax-highlight JSON string
+function syntaxHighlight(json) {
+  return json.replace(/("(?:\\.|[^"\\])*")\s*:/g, '<span class="json-key">$1</span>:')
+    .replace(/:\s*("(?:\\.|[^"\\])*")/g, ': <span class="json-string">$1</span>')
+    .replace(/:\s*(\d+\.?\d*)/g, ': <span class="json-number">$1</span>')
+    .replace(/:\s*(true|false)/g, ': <span class="json-bool">$1</span>')
+    .replace(/:\s*(null)/g, ': <span class="json-null">$1</span>')
+    .replace(/([[\]{}])/g, '<span class="json-bracket">$1</span>')
+    // Also highlight standalone strings in arrays
+    .replace(/,\s*("(?:\\.|[^"\\])*")/g, ', <span class="json-string">$1</span>')
+    .replace(/\[\s*("(?:\\.|[^"\\])*")/g, '[ <span class="json-string">$1</span>');
+}
+
+let parsedData = null;
+
+function parseInput() {
+  const raw = document.getElementById('input').value.trim();
+  if (!raw) { document.getElementById('output').textContent = ''; setStatus(''); return; }
+  try {
+    const initial = JSON.parse(raw);
+    parsedData = deepParse(initial);
+    renderOutput(parsedData);
+    setStatus('Parsed successfully');
+  } catch (e) {
+    document.getElementById('output').innerHTML = '';
+    document.getElementById('output').textContent = '❌ Invalid JSON: ' + e.message;
+    setStatus('Parse error');
+    parsedData = null;
+  }
+}
+
+function renderOutput(data, highlightKey) {
+  const json = JSON.stringify(data, null, 2);
+  let html = syntaxHighlight(escapeHtml(json));
+  if (highlightKey) {
+    // Highlight the searched key
+    const regex = new RegExp(`(<span class="json-key">")(${escapeRegex(highlightKey)})("</span>)`, 'gi');
+    html = html.replace(regex, '$1<span class="json-highlight">$2</span>$3');
+  }
+  document.getElementById('output').innerHTML = html;
+}
+
+function escapeHtml(str) {
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Search: find an attribute by name, show its value
+function searchAttr() {
+  const key = document.getElementById('searchInput').value.trim();
+  if (!key) { if (parsedData) renderOutput(parsedData); return; }
+  if (!parsedData) { parseInput(); if (!parsedData) return; }
+
+  const results = [];
+  findKey(parsedData, key, '', results);
+
+  if (results.length === 0) {
+    document.getElementById('output').textContent = `No attribute "${key}" found.`;
+    document.getElementById('pathBar').innerHTML = '';
+    document.getElementById('outputHint').textContent = '0 results';
+    return;
+  }
+
+  if (results.length === 1) {
+    const r = results[0];
+    const json = JSON.stringify(r.value, null, 2);
+    document.getElementById('output').innerHTML = syntaxHighlight(escapeHtml(json));
+    document.getElementById('pathBar').innerHTML = 'Path: <span class="path">' + escapeHtml(r.path) + '</span>';
+    document.getElementById('outputHint').textContent = '1 result';
+  } else {
+    // Multiple results: show all
+    const combined = {};
+    results.forEach((r, i) => { combined[`[${i}] ${r.path}`] = r.value; });
+    const json = JSON.stringify(combined, null, 2);
+    document.getElementById('output').innerHTML = syntaxHighlight(escapeHtml(json));
+    document.getElementById('pathBar').innerHTML = results.map(r =>
+      'Path: <span class="path">' + escapeHtml(r.path) + '</span>'
+    ).join(' &nbsp;|&nbsp; ');
+    document.getElementById('outputHint').textContent = results.length + ' results';
+  }
+}
+
+function findKey(obj, key, path, results) {
+  if (obj === null || typeof obj !== 'object') return;
+  if (Array.isArray(obj)) {
+    obj.forEach((item, i) => findKey(item, key, path + '[' + i + ']', results));
+  } else {
+    for (const [k, v] of Object.entries(obj)) {
+      const currentPath = path ? path + '.' + k : k;
+      if (k.toLowerCase() === key.toLowerCase()) {
+        results.push({ path: currentPath, value: v });
+      }
+      findKey(v, key, currentPath, results);
+    }
+  }
+}
+
+function clearAll() {
+  document.getElementById('input').value = '';
+  document.getElementById('output').innerHTML = '';
+  document.getElementById('searchInput').value = '';
+  document.getElementById('pathBar').innerHTML = '';
+  document.getElementById('outputHint').textContent = 'Fully parsed & formatted';
+  setStatus('');
+  parsedData = null;
+}
+
+function setStatus(msg) {
+  document.getElementById('status').textContent = msg;
+}
+
+// Auto-parse on input change (debounced)
+let debounce;
+document.getElementById('input').addEventListener('input', () => {
+  clearTimeout(debounce);
+  debounce = setTimeout(parseInput, 300);
+});
+
+// Ctrl+Enter to parse
+document.getElementById('input').addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); parseInput(); }
+});
+
+// Enter in search box triggers search
+document.getElementById('searchInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') searchAttr();
+  if (e.key === 'Escape') {
+    document.getElementById('searchInput').value = '';
+    if (parsedData) { renderOutput(parsedData); document.getElementById('pathBar').innerHTML = ''; document.getElementById('outputHint').textContent = 'Fully parsed & formatted'; }
+  }
+});
+
+// Auto-search on typing (debounced)
+let searchDebounce;
+document.getElementById('searchInput').addEventListener('input', () => {
+  clearTimeout(searchDebounce);
+  searchDebounce = setTimeout(() => {
+    if (!parsedData) parseInput();
+    const val = document.getElementById('searchInput').value.trim();
+    if (!val && parsedData) { renderOutput(parsedData); document.getElementById('pathBar').innerHTML = ''; document.getElementById('outputHint').textContent = 'Fully parsed & formatted'; return; }
+    if (val) searchAttr();
+  }, 300);
+});
+
+// Resizable divider
+const divider = document.getElementById('divider');
+let dragging = false;
+divider.addEventListener('mousedown', () => { dragging = true; document.body.style.cursor = 'col-resize'; document.body.style.userSelect = 'none'; });
+window.addEventListener('mousemove', (e) => {
+  if (!dragging) return;
+  const main = document.querySelector('.main');
+  const rect = main.getBoundingClientRect();
+  const pct = ((e.clientX - rect.left) / rect.width) * 100;
+  const panels = main.querySelectorAll('.panel');
+  panels[0].style.flex = 'none';
+  panels[0].style.width = Math.max(15, Math.min(85, pct)) + '%';
+  panels[1].style.flex = '1';
+});
+window.addEventListener('mouseup', () => { dragging = false; document.body.style.cursor = ''; document.body.style.userSelect = ''; });
+</script>
+</body>
+</html>
