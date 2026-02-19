@@ -141,7 +141,24 @@ function searchAttr() {
   findKey(parsedData, key, '', results);
 
   if (results.length === 0) {
-    document.getElementById('output').textContent = `No attribute "${key}" found.`;
+    // Collect all keys and find similar ones
+    const allKeys = [];
+    collectKeys(parsedData, allKeys);
+    const unique = [...new Set(allKeys)];
+    const suggestions = unique
+      .map(k => ({ key: k, score: fuzzyScore(key.toLowerCase(), k.toLowerCase()) }))
+      .filter(s => s.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5);
+
+    let html = `<span style="color:#f38ba8">No attribute "${escapeHtml(key)}" found.</span>\n\n`;
+    if (suggestions.length > 0) {
+      html += '<span style="color:#a6adc8">Did you mean:</span>\n';
+      suggestions.forEach(s => {
+        html += `  <span class="json-suggest" style="color:#89b4fa;cursor:pointer;text-decoration:underline" onclick="applySuggestion('${escapeHtml(s.key)}')">${escapeHtml(s.key)}</span>\n`;
+      });
+    }
+    document.getElementById('output').innerHTML = html;
     document.getElementById('pathBar').innerHTML = '';
     document.getElementById('outputHint').textContent = '0 results';
     return;
@@ -149,14 +166,18 @@ function searchAttr() {
 
   if (results.length === 1) {
     const r = results[0];
-    const json = JSON.stringify(r.value, null, 2);
+    const wrapper = { [r.path.split('.').pop()]: r.value };
+    const json = JSON.stringify(wrapper, null, 2);
     document.getElementById('output').innerHTML = syntaxHighlight(escapeHtml(json));
     document.getElementById('pathBar').innerHTML = 'Path: <span class="path">' + escapeHtml(r.path) + '</span>';
     document.getElementById('outputHint').textContent = '1 result';
   } else {
-    // Multiple results: show all
+    // Multiple results: show all with their key names
     const combined = {};
-    results.forEach((r, i) => { combined[`[${i}] ${r.path}`] = r.value; });
+    results.forEach((r, i) => {
+      const label = results.length > 1 ? `[${i}] ${r.path.split('.').pop()}` : r.path.split('.').pop();
+      combined[label] = r.value;
+    });
     const json = JSON.stringify(combined, null, 2);
     document.getElementById('output').innerHTML = syntaxHighlight(escapeHtml(json));
     document.getElementById('pathBar').innerHTML = results.map(r =>
@@ -179,6 +200,46 @@ function findKey(obj, key, path, results) {
       findKey(v, key, currentPath, results);
     }
   }
+}
+
+// Collect all attribute keys from the parsed object
+function collectKeys(obj, keys) {
+  if (obj === null || typeof obj !== 'object') return;
+  if (Array.isArray(obj)) {
+    obj.forEach(item => collectKeys(item, keys));
+  } else {
+    for (const [k, v] of Object.entries(obj)) {
+      keys.push(k);
+      collectKeys(v, keys);
+    }
+  }
+}
+
+// Fuzzy scoring: substring match + bonus for prefix match
+function fuzzyScore(query, target) {
+  if (target === query) return 100;
+  if (target.includes(query)) return 60 + (query.length / target.length) * 30;
+  if (query.length < 2) return 0;
+  // Check if all chars of query appear in order in target
+  let qi = 0;
+  for (let ti = 0; ti < target.length && qi < query.length; ti++) {
+    if (target[ti] === query[qi]) qi++;
+  }
+  if (qi === query.length) return 20 + (query.length / target.length) * 20;
+  // Partial substring: longest common substring ratio
+  let maxLen = 0;
+  for (let i = 0; i < query.length; i++) {
+    for (let j = i + 2; j <= query.length; j++) {
+      if (target.includes(query.substring(i, j))) maxLen = Math.max(maxLen, j - i);
+    }
+  }
+  return maxLen >= 2 ? (maxLen / target.length) * 30 : 0;
+}
+
+// Click a suggestion to search for it
+function applySuggestion(key) {
+  document.getElementById('searchInput').value = key;
+  searchAttr();
 }
 
 function clearAll() {
